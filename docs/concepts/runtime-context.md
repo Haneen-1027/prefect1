@@ -23,6 +23,45 @@ The run context itself contains many internal objects used by Prefect to manage 
     ```
     </div>
 
+### Typed casting for known attributes
+
+When an environment variable overrides a **known** runtime attribute (one that
+appears in the module's `FIELDS` dict, such as `id`, `name`,
+`scheduled_start_time`, etc.), the raw string from the environment is
+automatically cast to the type declared in the getter's return annotation.
+
+The following scalar types are supported:
+
+| Python type          | Conversion rule                                    | Example env value              |
+|----------------------|----------------------------------------------------|--------------------------------|
+| `str`                | Returned unchanged                                 | `my-run-id`                    |
+| `bool`               | `false`, `0`, and empty string → `False`; else `True` | `true`                      |
+| `int`                | `int(value)`                                       | `42`                           |
+| `float`              | `float(value)`                                     | `3.14`                         |
+| `pendulum.DateTime`  | Parsed via `pendulum.parse`                        | `2026-01-15T08:30:00Z`         |
+
+`Optional[T]` annotations are unwrapped automatically — for example,
+`Optional[str]` is treated as `str` for casting purposes.
+
+**Complex types (list, dict) are rejected.** Because values like `List[str]`
+and `Dict[str, Any]` cannot be reliably round-tripped from a single
+environment-variable string, attempting to override `tags` or `parameters` via
+an env var will raise a `ValueError` with a message directing you to use a
+monkeypatch instead:
+
+```python
+# ❌ This will raise ValueError
+# export PREFECT__RUNTIME__FLOW_RUN__TAGS='a,b,c'
+
+# ✅ Use monkeypatch in tests
+def test_my_flow(monkeypatch):
+    monkeypatch.setattr("prefect.runtime.flow_run.get_tags", lambda: ["a", "b", "c"])
+```
+
+**Unknown attributes** (names that do *not* appear in `FIELDS`) are still
+returned as raw strings when the corresponding env var is set, preserving the
+original escape-hatch behavior.
+
 
 ## Accessing runtime information
 
