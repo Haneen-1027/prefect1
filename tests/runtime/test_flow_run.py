@@ -9,6 +9,7 @@ from prefect.client.schemas import FlowRun, TaskRun
 from prefect.context import FlowRunContext, TaskRunContext
 from prefect.flows import Flow
 from prefect.runtime import flow_run
+from prefect.runtime.flow_run import _cast_env_value
 
 
 class TestAttributeAccessPatterns:
@@ -224,3 +225,158 @@ class TestParameters:
 
         monkeypatch.setenv(name="PREFECT__FLOW_RUN_ID", value=flow_run_id)
         assert flow_run.parameters == {"x": {"y": 1}}
+
+
+# ---------------------------------------------------------------------------
+# Typed env-var override tests
+# ---------------------------------------------------------------------------
+
+
+class TestTypedEnvOverrides:
+    """Env-var overrides for *known* attributes are cast to the getter's type."""
+
+    @pytest.mark.parametrize(
+        "env_value, expected",
+        [
+            ("abc-123", "abc-123"),
+            ("", ""),
+        ],
+    )
+    async def test_str_attribute_passthrough(self, monkeypatch, env_value, expected):
+        monkeypatch.setenv("PREFECT__RUNTIME__FLOW_RUN__ID", env_value)
+        assert flow_run.id == expected
+        assert isinstance(flow_run.id, str)
+
+    async def test_str_attribute_name(self, monkeypatch):
+        monkeypatch.setenv("PREFECT__RUNTIME__FLOW_RUN__NAME", "my-run")
+        assert flow_run.name == "my-run"
+
+    async def test_str_attribute_flow_name(self, monkeypatch):
+        monkeypatch.setenv("PREFECT__RUNTIME__FLOW_RUN__FLOW_NAME", "my-flow")
+        assert flow_run.flow_name == "my-flow"
+
+    @pytest.mark.parametrize(
+        "env_value, expected",
+        [
+            ("2026-01-15T08:30:00Z", pendulum.datetime(2026, 1, 15, 8, 30, 0, tz="UTC")),
+            ("2024-06-01T00:00:00+05:00", pendulum.datetime(2024, 6, 1, 0, 0, 0, tz=5)),
+        ],
+    )
+    async def test_datetime_attribute_parsed(self, monkeypatch, env_value, expected):
+        monkeypatch.setenv("PREFECT__RUNTIME__FLOW_RUN__SCHEDULED_START_TIME", env_value)
+        result = flow_run.scheduled_start_time
+        assert isinstance(result, pendulum.DateTime)
+        assert result == expected
+
+
+class TestCastEnvValueUnit:
+    """Unit tests for the _cast_env_value helper with all supported scalar types."""
+
+    @pytest.mark.parametrize(
+        "env_value, expected",
+        [
+            ("true", True),
+            ("True", True),
+            ("1", True),
+            ("false", False),
+            ("False", False),
+            ("0", False),
+            ("", False),
+        ],
+    )
+    def test_bool_cast(self, env_value, expected):
+        def getter() -> bool: ...
+        assert _cast_env_value("x", "ENV_X", env_value, getter) is expected
+
+    @pytest.mark.parametrize(
+        "env_value, expected",
+        [
+            ("42", 42),
+            ("-1", -1),
+            ("0", 0),
+        ],
+    )
+    def test_int_cast(self, env_value, expected):
+        def getter() -> int: ...
+        result = _cast_env_value("x", "ENV_X", env_value, getter)
+        assert result == expected
+        assert isinstance(result, int)
+
+    @pytest.mark.parametrize(
+        "env_value, expected",
+        [
+            ("3.14", 3.14),
+            ("-0.5", -0.5),
+            ("0", 0.0),
+        ],
+    )
+    def test_float_cast(self, env_value, expected):
+        def getter() -> float: ...
+        result = _cast_env_value("x", "ENV_X", env_value, getter)
+        assert result == pytest.approx(expected)
+        assert isinstance(result, float)
+
+    def test_str_cast(self):
+        def getter() -> str: ...
+        assert _cast_env_value("x", "ENV_X", "hello", getter) == "hello"
+
+    def test_datetime_cast(self):
+        def getter() -> pendulum.DateTime: ...
+        result = _cast_env_value("x", "ENV_X", "2026-01-01T00:00:00Z", getter)
+        assert isinstance(result, pendulum.DateTime)
+        assert result == pendulum.datetime(2026, 1, 1, 0, 0, 0, tz="UTC")
+
+    def test_optional_str_unwrapped(self):
+        from typing import Optional
+
+        def getter() -> Optional[str]: ...
+        assert _cast_env_value("x", "ENV_X", "hello", getter) == "hello"
+
+    def test_optional_int_unwrapped(self):
+        from typing import Optional
+
+        def getter() -> Optional[int]: ...
+        result = _cast_env_value("x", "ENV_X", "7", getter)
+        assert result == 7
+        assert isinstance(result, int)
+
+
+class TestComplexTypeEnvOverrideRejected:
+    """Env-var overrides for list / dict attributes must raise ValueError."""
+
+    async def test_tags_env_override_rejected(self, monkeypatch):
+        monkeypatch.setenv("PREFECT__RUNTIME__FLOW_RUN__TAGS", "a,b,c")
+        with pytest.raises(ValueError, match="cannot be cast from a string"):
+            flow_run.tags
+
+    async def test_parameters_env_override_rejected(self, monkeypatch):
+        monkeypatch.setenv("PREFECT__RUNTIME__FLOW_RUN__PARAMETERS", '{"x": 1}')
+        with pytest.raises(ValueError, match="cannot be cast from a string"):
+            flow_run.parameters
+
+    def test_list_return_type_rejected(self):
+        from typing import List
+
+        def getter() -> List[str]: ...
+        with pytest.raises(ValueError, match="cannot be cast"):
+            _cast_env_value("x", "ENV_X", "a,b", getter)
+
+    def test_dict_return_type_rejected(self):
+        from typing import Dict, Any
+
+        def getter() -> Dict[str, Any]: ...
+        with pytest.raises(ValueError, match="cannot be cast"):
+            _cast_env_value("x", "ENV_X", "{}", getter)
+
+
+class TestUnknownAttributeEnvOverride:
+    """Unknown attributes still return raw strings via env var."""
+
+    async def test_unknown_attribute_returns_raw_string(self, monkeypatch):
+        monkeypatch.setenv("PREFECT__RUNTIME__FLOW_RUN__CUSTOM_THING", "raw-value")
+        assert flow_run.custom_thing == "raw-value"
+        assert isinstance(flow_run.custom_thing, str)
+
+    async def test_unknown_attribute_without_env_raises(self):
+        with pytest.raises(AttributeError, match="no_such_attr"):
+            flow_run.no_such_attr

@@ -82,3 +82,47 @@ class TestTaskName:
     async def test_task_name_from_context(self):
         with TaskRunContext.construct(task=Task(fn=lambda: None, name="foo")):
             assert task_run.task_name == "foo"
+
+
+# ---------------------------------------------------------------------------
+# Typed env-var override tests
+# ---------------------------------------------------------------------------
+
+
+class TestTypedEnvOverrides:
+    @pytest.mark.parametrize(
+        "attr, env_suffix, env_value, expected",
+        [
+            ("id", "ID", "task-abc", "task-abc"),
+            ("name", "NAME", "my-task-run", "my-task-run"),
+            ("task_name", "TASK_NAME", "my-task", "my-task"),
+        ],
+    )
+    async def test_str_attributes_passthrough(
+        self, monkeypatch, attr, env_suffix, env_value, expected
+    ):
+        monkeypatch.setenv(f"PREFECT__RUNTIME__TASK_RUN__{env_suffix}", env_value)
+        assert getattr(task_run, attr) == expected
+        assert isinstance(getattr(task_run, attr), str)
+
+
+class TestComplexTypeEnvOverrideRejected:
+    async def test_tags_env_override_rejected(self, monkeypatch):
+        monkeypatch.setenv("PREFECT__RUNTIME__TASK_RUN__TAGS", "a,b")
+        with pytest.raises(ValueError, match="cannot be cast from a string"):
+            task_run.tags
+
+    async def test_parameters_env_override_rejected(self, monkeypatch):
+        monkeypatch.setenv("PREFECT__RUNTIME__TASK_RUN__PARAMETERS", '{"x": 1}')
+        with pytest.raises(ValueError, match="cannot be cast from a string"):
+            task_run.parameters
+
+
+class TestUnknownAttributeEnvOverride:
+    async def test_unknown_attribute_returns_raw_string(self, monkeypatch):
+        monkeypatch.setenv("PREFECT__RUNTIME__TASK_RUN__CUSTOM_THING", "raw-value")
+        assert task_run.custom_thing == "raw-value"
+
+    async def test_unknown_attribute_without_env_raises(self):
+        with pytest.raises(AttributeError, match="no_such_attr"):
+            task_run.no_such_attr

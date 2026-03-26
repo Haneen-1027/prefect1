@@ -145,3 +145,43 @@ class TestParameters:
 
         monkeypatch.setenv(name="PREFECT__FLOW_RUN_ID", value=str(flow_run.id))
         assert deployment.parameters == {"foo": 42}
+
+
+# ---------------------------------------------------------------------------
+# Typed env-var override tests
+# ---------------------------------------------------------------------------
+
+
+class TestTypedEnvOverrides:
+    @pytest.mark.parametrize(
+        "attr, env_suffix, env_value, expected",
+        [
+            ("id", "ID", "dep-abc-123", "dep-abc-123"),
+            ("name", "NAME", "my-deployment", "my-deployment"),
+            ("version", "VERSION", "v2.1", "v2.1"),
+            ("flow_run_id", "FLOW_RUN_ID", "run-xyz", "run-xyz"),
+        ],
+    )
+    async def test_str_attributes_passthrough(
+        self, monkeypatch, attr, env_suffix, env_value, expected
+    ):
+        monkeypatch.setenv(f"PREFECT__RUNTIME__DEPLOYMENT__{env_suffix}", env_value)
+        assert getattr(deployment, attr) == expected
+        assert isinstance(getattr(deployment, attr), str)
+
+
+class TestComplexTypeEnvOverrideRejected:
+    async def test_parameters_env_override_rejected(self, monkeypatch):
+        monkeypatch.setenv("PREFECT__RUNTIME__DEPLOYMENT__PARAMETERS", '{"x": 1}')
+        with pytest.raises(ValueError, match="cannot be cast from a string"):
+            deployment.parameters
+
+
+class TestUnknownAttributeEnvOverride:
+    async def test_unknown_attribute_returns_raw_string(self, monkeypatch):
+        monkeypatch.setenv("PREFECT__RUNTIME__DEPLOYMENT__CUSTOM_THING", "raw-value")
+        assert deployment.custom_thing == "raw-value"
+
+    async def test_unknown_attribute_without_env_raises(self):
+        with pytest.raises(AttributeError, match="no_such_attr"):
+            deployment.no_such_attr
