@@ -33,6 +33,33 @@ class TestAttributeAccessPatterns:
         monkeypatch.setenv(name="PREFECT__RUNTIME__DEPLOYMENT__NEW_KEY", value="foobar")
         assert deployment.new_key == "foobar"
 
+    @pytest.mark.parametrize(
+        "attr, env_value, expected",
+        [
+            ("id", "dep-123", "dep-123"),
+            ("name", "my-deployment", "my-deployment"),
+            ("version", "v1.2.3", "v1.2.3"),
+            ("flow_run_id", "fr-456", "fr-456"),
+        ],
+    )
+    async def test_env_var_override_casts_known_attribute(
+        self, monkeypatch, attr, env_value, expected
+    ):
+        monkeypatch.setenv(
+            name=f"PREFECT__RUNTIME__DEPLOYMENT__{attr.upper()}", value=env_value
+        )
+        value = getattr(deployment, attr)
+        assert value == expected
+        assert type(value) is type(expected)
+
+    @pytest.mark.parametrize("attr", ["parameters"])
+    async def test_env_var_override_rejects_complex_types(self, monkeypatch, attr):
+        monkeypatch.setenv(
+            name=f"PREFECT__RUNTIME__DEPLOYMENT__{attr.upper()}", value="anything"
+        )
+        with pytest.raises(ValueError, match="cannot be cast from a string"):
+            getattr(deployment, attr)
+
 
 class TestID:
     """

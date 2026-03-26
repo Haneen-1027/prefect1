@@ -23,6 +23,26 @@ The run context itself contains many internal objects used by Prefect to manage 
     ```
     </div>
 
+    When the attribute you are mocking is a **known runtime attribute**, the environment-variable value is automatically cast to the attribute's declared type. Supported scalar types are `bool`, `int`, `float`, `str` and `pendulum.DateTime`. For example, setting `PREFECT__RUNTIME__FLOW_RUN__SCHEDULED_START_TIME` to an ISO-8601 timestamp yields a real `DateTime` object:
+    <div class="terminal">
+    ```bash
+    $ export PREFECT__RUNTIME__FLOW_RUN__SCHEDULED_START_TIME='2026-01-02T03:04:05+00:00'
+    $ python -c 'from prefect.runtime import flow_run; print(type(flow_run.scheduled_start_time))'
+    # <class 'pendulum.datetime.DateTime'>
+    ```
+    </div>
+
+    Attributes whose declared type is a **complex container** (such as `list` or `dict` — e.g. `tags` and `parameters`) cannot be reliably parsed from a string, so attempting to override them via environment variable raises `ValueError`. To mock these in tests, patch the attribute directly instead:
+    ```python
+    from prefect.runtime import flow_run
+
+    def test_something(monkeypatch):
+        monkeypatch.setattr(flow_run, "parameters", {"foo": "bar"})
+        ...
+    ```
+
+    Unknown attributes set via environment variable continue to be returned as the raw string value.
+
 
 ## Accessing runtime information
 

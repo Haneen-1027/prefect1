@@ -28,6 +28,55 @@ class TestAttributeAccessPatterns:
         monkeypatch.setenv(name="PREFECT__RUNTIME__FLOW_RUN__NEW_KEY", value="foobar")
         assert flow_run.new_key == "foobar"
 
+    @pytest.mark.parametrize(
+        "attr, env_value, expected",
+        [
+            ("id", "abc-123", "abc-123"),
+            ("name", "my-run", "my-run"),
+            ("flow_name", "my-flow", "my-flow"),
+            (
+                "scheduled_start_time",
+                "2026-01-02T03:04:05+00:00",
+                pendulum.datetime(2026, 1, 2, 3, 4, 5, tz="UTC"),
+            ),
+        ],
+    )
+    async def test_env_var_override_casts_known_attribute(
+        self, monkeypatch, attr, env_value, expected
+    ):
+        monkeypatch.setenv(
+            name=f"PREFECT__RUNTIME__FLOW_RUN__{attr.upper()}", value=env_value
+        )
+        value = getattr(flow_run, attr)
+        assert value == expected
+        assert type(value) is type(expected)
+
+    @pytest.mark.parametrize(
+        "raw, expected_type, expected_value",
+        [
+            ("true", bool, True),
+            ("False", bool, False),
+            ("42", int, 42),
+            ("2.5", float, 2.5),
+            ("hello", str, "hello"),
+        ],
+    )
+    async def test_env_var_cast_registry_handles_scalars(
+        self, monkeypatch, raw, expected_type, expected_value
+    ):
+        """Directly exercise the type_cast registry for scalar types."""
+        from prefect.runtime.flow_run import type_cast
+
+        assert type_cast[expected_type](raw) == expected_value
+
+    @pytest.mark.parametrize("attr", ["tags", "parameters"])
+    async def test_env_var_override_rejects_complex_types(self, monkeypatch, attr):
+        monkeypatch.setenv(
+            name=f"PREFECT__RUNTIME__FLOW_RUN__{attr.upper()}", value="anything"
+        )
+        with pytest.raises(ValueError, match="cannot be cast from a string"):
+            getattr(flow_run, attr)
+
 
 class TestID:
     """

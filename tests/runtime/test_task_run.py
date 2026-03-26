@@ -23,6 +23,32 @@ class TestAttributeAccessPatterns:
         monkeypatch.setenv(name="PREFECT__RUNTIME__TASK_RUN__NEW_KEY", value="foobar")
         assert task_run.new_key == "foobar"
 
+    @pytest.mark.parametrize(
+        "attr, env_value, expected",
+        [
+            ("id", "task-xyz", "task-xyz"),
+            ("name", "my-task-run", "my-task-run"),
+            ("task_name", "my-task", "my-task"),
+        ],
+    )
+    async def test_env_var_override_casts_known_attribute(
+        self, monkeypatch, attr, env_value, expected
+    ):
+        monkeypatch.setenv(
+            name=f"PREFECT__RUNTIME__TASK_RUN__{attr.upper()}", value=env_value
+        )
+        value = getattr(task_run, attr)
+        assert value == expected
+        assert type(value) is type(expected)
+
+    @pytest.mark.parametrize("attr", ["tags", "parameters"])
+    async def test_env_var_override_rejects_complex_types(self, monkeypatch, attr):
+        monkeypatch.setenv(
+            name=f"PREFECT__RUNTIME__TASK_RUN__{attr.upper()}", value="anything"
+        )
+        with pytest.raises(ValueError, match="cannot be cast from a string"):
+            getattr(task_run, attr)
+
 
 class TestID:
     async def test_id_is_attribute(self):
