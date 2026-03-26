@@ -23,25 +23,44 @@ The run context itself contains many internal objects used by Prefect to manage 
     ```
     </div>
 
-    When the attribute you are mocking is a **known runtime attribute**, the environment-variable value is automatically cast to the attribute's declared type. Supported scalar types are `bool`, `int`, `float`, `str` and `pendulum.DateTime`. For example, setting `PREFECT__RUNTIME__FLOW_RUN__SCHEDULED_START_TIME` to an ISO-8601 timestamp yields a real `DateTime` object:
-    <div class="terminal">
-    ```bash
-    $ export PREFECT__RUNTIME__FLOW_RUN__SCHEDULED_START_TIME='2026-01-02T03:04:05+00:00'
-    $ python -c 'from prefect.runtime import flow_run; print(type(flow_run.scheduled_start_time))'
-    # <class 'pendulum.datetime.DateTime'>
-    ```
-    </div>
+### Typed casting for known attributes
 
-    Attributes whose declared type is a **complex container** (such as `list` or `dict` — e.g. `tags` and `parameters`) cannot be reliably parsed from a string, so attempting to override them via environment variable raises `ValueError`. To mock these in tests, patch the attribute directly instead:
-    ```python
-    from prefect.runtime import flow_run
+When an environment variable overrides a **known** runtime attribute (one that
+appears in the module's `FIELDS` dict, such as `id`, `name`,
+`scheduled_start_time`, etc.), the raw string from the environment is
+automatically cast to the type declared in the getter's return annotation.
 
-    def test_something(monkeypatch):
-        monkeypatch.setattr(flow_run, "parameters", {"foo": "bar"})
-        ...
-    ```
+The following scalar types are supported:
 
-    Unknown attributes set via environment variable continue to be returned as the raw string value.
+| Python type          | Conversion rule                                    | Example env value              |
+|----------------------|----------------------------------------------------|--------------------------------|
+| `str`                | Returned unchanged                                 | `my-run-id`                    |
+| `bool`               | `false`, `0`, and empty string → `False`; else `True` | `true`                      |
+| `int`                | `int(value)`                                       | `42`                           |
+| `float`              | `float(value)`                                     | `3.14`                         |
+| `pendulum.DateTime`  | Parsed via `pendulum.parse`                        | `2026-01-15T08:30:00Z`         |
+
+`Optional[T]` annotations are unwrapped automatically — for example,
+`Optional[str]` is treated as `str` for casting purposes.
+
+**Complex types (list, dict) are rejected.** Because values like `List[str]`
+and `Dict[str, Any]` cannot be reliably round-tripped from a single
+environment-variable string, attempting to override `tags` or `parameters` via
+an env var will raise a `ValueError` with a message directing you to use a
+monkeypatch instead:
+
+```python
+# ❌ This will raise ValueError
+# export PREFECT__RUNTIME__FLOW_RUN__TAGS='a,b,c'
+
+# ✅ Use monkeypatch in tests
+def test_my_flow(monkeypatch):
+    monkeypatch.setattr("prefect.runtime.flow_run.get_tags", lambda: ["a", "b", "c"])
+```
+
+**Unknown attributes** (names that do *not* appear in `FIELDS`) are still
+returned as raw strings when the corresponding env var is set, preserving the
+original escape-hatch behavior.
 
 
 ## Accessing runtime information
