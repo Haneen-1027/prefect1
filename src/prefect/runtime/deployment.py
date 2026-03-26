@@ -25,13 +25,13 @@ Available attributes:
         object or those directly provided via API for this run
 """
 import os
-from typing import Any, List, Optional
+from typing import Any, Dict, List, Optional
 
 from prefect._internal.concurrency.api import create_call, from_sync
 from prefect.client.orchestration import get_client
 from prefect.context import FlowRunContext
 
-from .flow_run import _get_flow_run
+from .flow_run import _cast_env_value, _get_flow_run
 
 __all__ = ["id", "flow_run_id", "name", "parameters", "version"]
 
@@ -42,16 +42,24 @@ def __getattr__(name: str) -> Any:
     """
     Attribute accessor for this submodule; note that imports also work with this:
 
-        from prefect.runtime.flow_run import id
+        from prefect.runtime.deployment import id
     """
+    func = FIELDS.get(name)
+
+    # Known attribute: allow env-var override, but cast to the getter's return
+    # type and reject complex types we cannot safely parse from a string.
+    if func is not None:
+        env_key = f"PREFECT__RUNTIME__DEPLOYMENT__{name.upper()}"
+        if env_key in os.environ:
+            return _cast_env_value(name, env_key, os.environ[env_key], func)
+        return func()
+
+    # Unknown attribute: preserve the existing escape hatch of returning the
+    # raw env-var string if one is set, otherwise behave like a normal module.
     env_key = f"PREFECT__RUNTIME__DEPLOYMENT__{name.upper()}"
     if env_key in os.environ:
         return os.environ[env_key]
-    func = FIELDS.get(name)
-    if func is None:
-        raise AttributeError(f"{__name__} has no attribute {name!r}")
-    else:
-        return func()
+    raise AttributeError(f"{__name__} has no attribute {name!r}")
 
 
 def __dir__() -> List[str]:
@@ -85,7 +93,7 @@ def get_id() -> Optional[str]:
         return str(deployment_id)
 
 
-def get_parameters() -> dict:
+def get_parameters() -> Dict[str, Any]:
     run_id = get_flow_run_id()
     if run_id is None:
         return {}
@@ -96,7 +104,7 @@ def get_parameters() -> dict:
     return flow_run.parameters or {}
 
 
-def get_name() -> dict:
+def get_name() -> Optional[str]:
     dep_id = get_id()
 
     if dep_id is None:
@@ -108,7 +116,7 @@ def get_name() -> dict:
     return deployment.name
 
 
-def get_version() -> dict:
+def get_version() -> Optional[str]:
     dep_id = get_id()
 
     if dep_id is None:
