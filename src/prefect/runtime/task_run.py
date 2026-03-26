@@ -16,6 +16,7 @@ import os
 from typing import Any, Dict, List, Optional
 
 from prefect.context import TaskRunContext
+from prefect.runtime.flow_run import _cast_env_value
 
 __all__ = ["id", "tags", "name", "parameters", "task_name"]
 
@@ -26,21 +27,29 @@ def __getattr__(name: str) -> Any:
 
         from prefect.runtime.task_run import id
     """
+    func = FIELDS.get(name)
+
+    # Known attribute: allow env-var override, but cast to the getter's return
+    # type and reject complex types we cannot safely parse from a string.
+    if func is not None:
+        env_key = f"PREFECT__RUNTIME__TASK_RUN__{name.upper()}"
+        if env_key in os.environ:
+            return _cast_env_value(name, env_key, os.environ[env_key], func)
+        return func()
+
+    # Unknown attribute: preserve the existing escape hatch of returning the
+    # raw env-var string if one is set, otherwise behave like a normal module.
     env_key = f"PREFECT__RUNTIME__TASK_RUN__{name.upper()}"
     if env_key in os.environ:
         return os.environ[env_key]
-    func = FIELDS.get(name)
-    if func is None:
-        raise AttributeError(f"{__name__} has no attribute {name!r}")
-    else:
-        return func()
+    raise AttributeError(f"{__name__} has no attribute {name!r}")
 
 
 def __dir__() -> List[str]:
     return sorted(__all__)
 
 
-def get_id() -> str:
+def get_id() -> Optional[str]:
     task_run_ctx = TaskRunContext.get()
     if task_run_ctx is not None:
         return str(task_run_ctx.task_run.id)
